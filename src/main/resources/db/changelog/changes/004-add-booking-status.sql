@@ -8,7 +8,4 @@ ALTER TABLE bookings ADD CONSTRAINT chk_bookings_cancelled_at_consistency CHECK 
     (status = 'CONFIRMED' AND cancelled_at IS NULL)
     OR (status = 'CANCELLED' AND cancelled_at IS NOT NULL)
 );
---rollback ALTER TABLE bookings DROP CONSTRAINT chk_bookings_cancelled_at_consistency;
---rollback ALTER TABLE bookings DROP CONSTRAINT chk_bookings_status;
---rollback ALTER TABLE bookings DROP COLUMN cancelled_at;
---rollback ALTER TABLE bookings DROP COLUMN status;
+
