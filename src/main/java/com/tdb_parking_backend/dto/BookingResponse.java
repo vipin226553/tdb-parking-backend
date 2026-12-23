@@ -25,6 +25,8 @@ public class BookingResponse {
 
     private UUID id;
 
+    private String receiptNumber;
+
     private UUID windowId;
 
     private String groundName;
@@ -56,6 +58,7 @@ public class BookingResponse {
 
         return BookingResponse.builder()
                 .id(booking.getId())
+                .receiptNumber(booking.getReceiptNumber())
                 .windowId(booking.getParkingWindow().getId())
                 .groundName(booking.getParkingWindow().getGroundName())
                 .date(booking.getParkingWindow().getWindowDate())

@@ -27,6 +27,7 @@ public class ParkingWindowService {
     @Transactional
     public ParkingWindowResponse createWindow(CreateParkingWindowRequest request) {
         String normalizedGroundName = request.getGroundName().trim();
+        String groundCode = ReceiptNumberService.resolveGroundCode(request.getGroundCode(), normalizedGroundName);
         LocalDate today = LocalDate.now(clock);
         if (request.getDate().isBefore(today)) {
             throw new InvalidRequestException(
@@ -51,6 +52,7 @@ public class ParkingWindowService {
         Instant now = Instant.now(clock);
         ParkingWindow window = ParkingWindow.builder()
                 .groundName(normalizedGroundName)
+                .groundCode(groundCode)
                 .windowDate(request.getDate())
                 .startTime(request.getStartTime())
                 .capacity(request.getCapacity())

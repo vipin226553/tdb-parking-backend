@@ -9,5 +9,6 @@
     <include file="db/changelog/changes/002-add-booking-sales-channel.sql"/>
     <include file="db/changelog/changes/003-create-booking-idempotency-keys.sql"/>
     <include file="db/changelog/changes/004-add-booking-status.sql"/>
+    <include file="db/changelog/changes/005-add-receipt-number.sql"/>
 
 </databaseChangeLog>

@@ -56,6 +56,9 @@ class BookingServiceTest {
     @Mock
     private BookingIdempotencyKeyRepository idempotencyKeyRepository;
 
+    @Mock
+    private ReceiptNumberService receiptNumberService;
+
     private ObjectMapper objectMapper;
     private BookingService bookingService;
 
@@ -67,10 +70,17 @@ class BookingServiceTest {
                 parkingWindowRepository,
                 bookingRepository,
                 idempotencyKeyRepository,
+                receiptNumberService,
                 objectMapper,
                 fixedClock
         );
-        bookingService = new BookingService(bookingRepository, idempotencyKeyRepository, transactionService);
+        bookingService = new BookingService(
+                bookingRepository,
+                idempotencyKeyRepository,
+                transactionService,
+                receiptNumberService,
+                fixedClock
+        );
     }
 
     @Test
@@ -78,6 +88,8 @@ class BookingServiceTest {
         UUID windowId = UUID.randomUUID();
         ParkingWindow window = createWindow(windowId, 10);
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(receiptNumberService.allocateNextReceiptNumber("NLK", LocalDate.of(2026, 12, 23)))
+                .thenReturn("NLK/2026-27/000001");
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreateBookingRequest request = new CreateBookingRequest(
@@ -89,6 +101,7 @@ class BookingServiceTest {
 
         BookingResponse response = bookingService.createBooking(windowId, request);
 
+        assertThat(response.getReceiptNumber()).isEqualTo("NLK/2026-27/000001");
         assertThat(response.getPilgrimName()).isEqualTo("Arjun Nair");
         assertThat(response.getSpacesBooked()).isEqualTo(3);
         assertThat(response.getSalesChannel()).isEqualTo(SalesChannel.ONLINE);
@@ -105,6 +118,8 @@ class BookingServiceTest {
         UUID windowId = UUID.randomUUID();
         ParkingWindow window = createWindow(windowId, 10);
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(receiptNumberService.allocateNextReceiptNumber("NLK", LocalDate.of(2026, 12, 23)))
+                .thenReturn("NLK/2026-27/000002");
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreateBookingRequest request = new CreateBookingRequest(
@@ -117,6 +132,7 @@ class BookingServiceTest {
 
         BookingResponse response = bookingService.createBooking(windowId, request);
 
+        assertThat(response.getReceiptNumber()).isEqualTo("NLK/2026-27/000002");
         assertThat(response.getSpacesBooked()).isEqualTo(3);
         assertThat(response.getSalesChannel()).isEqualTo(SalesChannel.GATE_COUNTER);
         assertThat(response.getRemainingSpacesInWindow()).isEqualTo(7);
@@ -131,6 +147,8 @@ class BookingServiceTest {
 
         when(idempotencyKeyRepository.findById(key)).thenReturn(Optional.empty());
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(receiptNumberService.allocateNextReceiptNumber("NLK", LocalDate.of(2026, 12, 23)))
+                .thenReturn("NLK/2026-27/000001");
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
             Booking booking = invocation.getArgument(0);
             booking.setId(bookingId);
@@ -150,6 +168,7 @@ class BookingServiceTest {
         assertThat(firstResult.statusCode()).isEqualTo(201);
         assertThat(firstResult.replayed()).isFalse();
         assertThat(firstResult.booking().getId()).isEqualTo(bookingId);
+        assertThat(firstResult.booking().getReceiptNumber()).isEqualTo("NLK/2026-27/000001");
         assertThat(firstResult.booking().getRemainingSpacesInWindow()).isEqualTo(8);
 
         ArgumentCaptor<BookingIdempotencyKey> recordCaptor = ArgumentCaptor.forClass(BookingIdempotencyKey.class);
@@ -174,7 +193,9 @@ class BookingServiceTest {
         assertThat(replayResult.statusCode()).isEqualTo(201);
         assertThat(replayResult.replayed()).isTrue();
         assertThat(replayResult.booking()).isEqualTo(firstResult.booking());
+        assertThat(replayResult.booking().getReceiptNumber()).isEqualTo("NLK/2026-27/000001");
         verify(parkingWindowRepository).findByIdForUpdate(windowId);
+        verify(receiptNumberService).allocateNextReceiptNumber("NLK", LocalDate.of(2026, 12, 23));
     }
 
     @Test
@@ -186,6 +207,8 @@ class BookingServiceTest {
 
         when(idempotencyKeyRepository.findById(key)).thenReturn(Optional.empty());
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(receiptNumberService.allocateNextReceiptNumber("NLK", LocalDate.of(2026, 12, 23)))
+                .thenReturn("NLK/2026-27/000002");
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
             Booking booking = invocation.getArgument(0);
             booking.setId(bookingId);
@@ -216,6 +239,7 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.createBookingWithIdempotency(windowId, modified, key))
                 .isInstanceOf(IdempotencyConflictException.class)
                 .hasMessageContaining(key);
+        verify(receiptNumberService).allocateNextReceiptNumber("NLK", LocalDate.of(2026, 12, 23));
     }
 
     @Test
@@ -233,6 +257,7 @@ class BookingServiceTest {
 
         BookingResponse committedResponse = BookingResponse.builder()
                 .id(UUID.randomUUID())
+                .receiptNumber("NLK/2026-27/000001")
                 .windowId(windowId)
                 .groundName("Nilakkal Ground A")
                 .date(LocalDate.of(2026, 12, 24))
@@ -248,6 +273,8 @@ class BookingServiceTest {
                 .build();
 
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(receiptNumberService.allocateNextReceiptNumber("NLK", LocalDate.of(2026, 12, 23)))
+                .thenReturn("NLK/2026-27/000002");
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
             Booking booking = invocation.getArgument(0);
             booking.setId(committedResponse.getId());
@@ -297,6 +324,8 @@ class BookingServiceTest {
                 .isInstanceOf(InvalidRequestException.class);
 
         verify(parkingWindowRepository, never()).findByIdForUpdate(any());
+        verify(receiptNumberService, never()).ensureSequenceExistsForWindow(any(), any());
+        verify(receiptNumberService, never()).allocateNextReceiptNumber(any(), any());
     }
 
     @Test
@@ -316,6 +345,7 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.createBooking(windowId, request))
                 .isInstanceOf(InsufficientCapacityException.class)
                 .hasMessageContaining("Requested 4 space(s), but only 3 remain");
+        verify(receiptNumberService, never()).allocateNextReceiptNumber(any(), any());
         verify(bookingRepository, never()).save(any());
         assertThat(window.getRemainingSpaces()).isEqualTo(3);
     }
@@ -333,6 +363,8 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.createBooking(windowId, request))
                 .isInstanceOf(InvalidRequestException.class);
         verify(parkingWindowRepository, never()).findByIdForUpdate(any());
+        verify(receiptNumberService, never()).ensureSequenceExistsForWindow(any(), any());
+        verify(receiptNumberService, never()).allocateNextReceiptNumber(any(), any());
     }
 
     @Test
@@ -348,6 +380,8 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.createBooking(windowId, request))
                 .isInstanceOf(InvalidRequestException.class);
         verify(parkingWindowRepository, never()).findByIdForUpdate(any());
+        verify(receiptNumberService, never()).ensureSequenceExistsForWindow(any(), any());
+        verify(receiptNumberService, never()).allocateNextReceiptNumber(any(), any());
     }
 
     @Test
@@ -375,12 +409,14 @@ class BookingServiceTest {
         BookingResponse response = bookingService.cancelBooking(bookingId);
 
         assertThat(response.getId()).isEqualTo(bookingId);
+        assertThat(response.getReceiptNumber()).isEqualTo("NLK/2026-27/000001");
         assertThat(response.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         assertThat(response.getCancelledAt()).isEqualTo(FIXED_NOW);
         assertThat(response.getSpacesBooked()).isEqualTo(3);
         assertThat(response.getRemainingSpacesInWindow()).isEqualTo(3);
         assertThat(window.getBookedSpaces()).isZero();
         assertThat(window.getRemainingSpaces()).isEqualTo(3);
+        verify(receiptNumberService, never()).allocateNextReceiptNumber(any(), any());
     }
 
     @Test
@@ -391,6 +427,7 @@ class BookingServiceTest {
         ParkingWindow window = ParkingWindow.builder()
                 .id(windowId)
                 .groundName("Nilakkal Ground A")
+                .groundCode("NLK")
                 .windowDate(LocalDate.of(2026, 12, 23))
                 .startTime(LocalTime.of(6, 0))
                 .capacity(5)
@@ -408,10 +445,12 @@ class BookingServiceTest {
 
         BookingResponse response = bookingService.cancelBooking(bookingId);
 
+        assertThat(response.getReceiptNumber()).isEqualTo("NLK/2026-27/000001");
         assertThat(response.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         assertThat(response.getCancelledAt()).isEqualTo(originalCancelTime);
         assertThat(response.getRemainingSpacesInWindow()).isEqualTo(3);
         assertThat(window.getBookedSpaces()).isEqualTo(2);
+        verify(receiptNumberService, never()).allocateNextReceiptNumber(any(), any());
     }
 
     @Test
@@ -422,6 +461,7 @@ class BookingServiceTest {
         ParkingWindow startedWindow = ParkingWindow.builder()
                 .id(windowId)
                 .groundName("Nilakkal Ground A")
+                .groundCode("NLK")
                 .windowDate(LocalDate.of(2026, 12, 23))
                 .startTime(LocalTime.of(6, 30))
                 .capacity(5)
@@ -459,6 +499,7 @@ class BookingServiceTest {
         Booking booking = Booking.builder()
                 .id(bookingId)
                 .parkingWindow(window)
+                .receiptNumber("NLK/2026-27/000001")
                 .pilgrimName("Arjun Nair")
                 .phoneNumber("+919876543210")
                 .spacesBooked(spaces)
@@ -473,6 +514,7 @@ class BookingServiceTest {
         return ParkingWindow.builder()
                 .id(windowId)
                 .groundName("Nilakkal Ground A")
+                .groundCode("NLK")
                 .windowDate(LocalDate.of(2026, 12, 24))
                 .startTime(LocalTime.of(8, 0))
                 .capacity(capacity)

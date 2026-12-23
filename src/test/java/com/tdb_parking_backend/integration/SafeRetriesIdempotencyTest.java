@@ -82,6 +82,8 @@ class SafeRetriesIdempotencyTest {
 
         String firstBody = firstResult.getResponse().getContentAsString();
         JsonNode firstJson = objectMapper.readTree(firstBody);
+        String firstReceipt = firstJson.get("receiptNumber").asText();
+        assertThat(firstReceipt).endsWith("/000001");
 
         // Another booking happens in between, changing live remaining spaces from 8 to 5.
         String otherBookingPayload = """
@@ -93,14 +95,18 @@ class SafeRetriesIdempotencyTest {
                   "vehicleRegistrationNumbers": ["KL02EF9012"]
                 }
                 """;
-        mockMvc.perform(post("/api/v1/parking-windows/{windowId}/bookings", windowId)
+        MvcResult otherResult = mockMvc.perform(post("/api/v1/parking-windows/{windowId}/bookings", windowId)
                         .header(IDEMPOTENCY_KEY_HEADER, "online-" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(otherBookingPayload))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.remainingSpacesInWindow").value(5));
+                .andExpect(jsonPath("$.remainingSpacesInWindow").value(5))
+                .andReturn();
+        String secondReceipt = objectMapper.readTree(otherResult.getResponse().getContentAsString())
+                .get("receiptNumber").asText();
+        assertThat(secondReceipt).endsWith("/000002");
 
-        // Retry original request: must not create a second booking and must return the exact original result (remainingSpacesInWindow=8).
+        // Retry original request: must not create a second booking and must return the exact original result (remainingSpacesInWindow=8, receiptNumber ending in /000001).
         MvcResult retryResult = mockMvc.perform(post("/api/v1/parking-windows/{windowId}/bookings", windowId)
                         .header(IDEMPOTENCY_KEY_HEADER, idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -113,6 +119,7 @@ class SafeRetriesIdempotencyTest {
         JsonNode retryJson = objectMapper.readTree(retryBody);
 
         assertThat(retryJson).isEqualTo(firstJson);
+        assertThat(retryJson.get("receiptNumber").asText()).isEqualTo(firstReceipt);
         assertThat(retryJson.get("remainingSpacesInWindow").asInt()).isEqualTo(8);
 
         assertBookingCountAndBookedSpaces(jdbcTemplate, windowUuid, 2, 5);
@@ -245,7 +252,12 @@ class SafeRetriesIdempotencyTest {
             Set<String> bookingIds = responses.stream()
                     .map(json -> json.get("id").asText())
                     .collect(Collectors.toSet());
+            Set<String> receiptNumbers = responses.stream()
+                    .map(json -> json.get("receiptNumber").asText())
+                    .collect(Collectors.toSet());
             assertThat(bookingIds).hasSize(1);
+            assertThat(receiptNumbers).hasSize(1);
+            assertThat(receiptNumbers.iterator().next()).endsWith("/000001");
             assertThat(responses).allMatch(json -> json.equals(responses.get(0)));
             assertThat(responses.get(0).get("remainingSpacesInWindow").asInt()).isEqualTo(8);
         } finally {
@@ -314,6 +326,32 @@ class SafeRetriesIdempotencyTest {
                 UUID.fromString(windowB)
         );
         assertThat(totalBooked).isEqualTo(1);
+
+        String winningReceipt = jdbcTemplate.queryForObject(
+                "SELECT receipt_number FROM bookings WHERE window_id IN (?, ?)",
+                String.class,
+                UUID.fromString(windowA),
+                UUID.fromString(windowB)
+        );
+        assertThat(winningReceipt).endsWith("/000001");
+
+        String losingWindowId = jdbcTemplate.queryForObject(
+                "SELECT id FROM parking_windows WHERE id IN (?, ?) AND booked_spaces = 0",
+                String.class,
+                UUID.fromString(windowA),
+                UUID.fromString(windowB)
+        );
+        String losingGroundCode = jdbcTemplate.queryForObject(
+                "SELECT ground_code FROM parking_windows WHERE id = ?",
+                String.class,
+                UUID.fromString(losingWindowId)
+        );
+        Long losingLastValue = jdbcTemplate.queryForObject(
+                "SELECT last_value FROM receipt_sequences WHERE ground_code = ?",
+                Long.class,
+                losingGroundCode
+        );
+        assertThat(losingLastValue).isZero();
     }
 
     @Test

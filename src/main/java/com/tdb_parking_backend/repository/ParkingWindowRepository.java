@@ -26,4 +26,7 @@ public interface ParkingWindowRepository extends JpaRepository<ParkingWindow, UU
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
     @Query("SELECT pw FROM ParkingWindow pw WHERE pw.id = :id")
     Optional<ParkingWindow> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query("SELECT pw.groundCode FROM ParkingWindow pw WHERE pw.id = :id")
+    Optional<String> findGroundCodeById(@Param("id") UUID id);
 }

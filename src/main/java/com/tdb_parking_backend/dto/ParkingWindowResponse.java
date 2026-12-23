@@ -23,6 +23,8 @@ public class ParkingWindowResponse {
 
     private String groundName;
 
+    private String groundCode;
+
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate date;
 
@@ -43,6 +45,7 @@ public class ParkingWindowResponse {
         return ParkingWindowResponse.builder()
                 .id(window.getId())
                 .groundName(window.getGroundName())
+                .groundCode(window.getGroundCode())
                 .date(window.getWindowDate())
                 .startTime(window.getStartTime())
                 .capacity(window.getCapacity())

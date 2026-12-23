@@ -44,6 +44,9 @@ public class Booking implements Serializable {
     @JoinColumn(name = "window_id", nullable = false, updatable = false)
     private ParkingWindow parkingWindow;
 
+    @Column(name = "receipt_number", nullable = false, unique = true, updatable = false, length = 40)
+    private String receiptNumber;
+
     @Column(name = "pilgrim_name", nullable = false, length = 100)
     private String pilgrimName;
 

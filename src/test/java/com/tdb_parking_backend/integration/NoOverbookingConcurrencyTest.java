@@ -21,15 +21,19 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -81,11 +85,14 @@ class NoOverbookingConcurrencyTest {
                             .andReturn();
                     int statusCode = result.getResponse().getStatus();
                     String code = null;
-                    if (statusCode != 201) {
-                        JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
+                    String receiptNumber = null;
+                    JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
+                    if (statusCode == 201) {
+                        receiptNumber = json.get("receiptNumber").asText();
+                    } else {
                         code = json.hasNonNull("code") ? json.get("code").asText() : null;
                     }
-                    return new BookingAttemptResult(statusCode, code);
+                    return new BookingAttemptResult(statusCode, code, receiptNumber);
                 }));
             }
 
@@ -104,6 +111,12 @@ class NoOverbookingConcurrencyTest {
             assertThat(rejected).isEqualTo(totalRequests - capacity);
             assertThat(results.stream().filter(r -> r.status() == 409).map(BookingAttemptResult::errorCode))
                     .allMatch("INSUFFICIENT_CAPACITY"::equals);
+
+            List<String> receipts = results.stream()
+                    .filter(r -> r.status() == 201)
+                    .map(BookingAttemptResult::receiptNumber)
+                    .toList();
+            assertContiguousReceipts(jdbcTemplate, windowUuid, receipts, capacity);
         } finally {
             executor.shutdownNow();
         }
@@ -179,11 +192,14 @@ class NoOverbookingConcurrencyTest {
                             HttpResponse.BodyHandlers.ofString()
                     );
                     String code = null;
-                    if (response.statusCode() != 201) {
-                        JsonNode json = objectMapper.readTree(response.body());
+                    String receiptNumber = null;
+                    JsonNode json = objectMapper.readTree(response.body());
+                    if (response.statusCode() == 201) {
+                        receiptNumber = json.get("receiptNumber").asText();
+                    } else {
                         code = json.hasNonNull("code") ? json.get("code").asText() : null;
                     }
-                    return new BookingAttemptResult(response.statusCode(), code);
+                    return new BookingAttemptResult(response.statusCode(), code, receiptNumber);
                 }));
             }
 
@@ -218,6 +234,11 @@ class NoOverbookingConcurrencyTest {
 
             JdbcTemplate sharedJdbc = instanceA.getBean(JdbcTemplate.class);
             assertDatabaseState(sharedJdbc, windowUuid, capacity);
+            List<String> receipts = results.stream()
+                    .filter(r -> r.status() == 201)
+                    .map(BookingAttemptResult::receiptNumber)
+                    .toList();
+            assertContiguousReceipts(sharedJdbc, windowUuid, receipts, capacity);
         } finally {
             executor.shutdownNow();
             if (instanceB != null) {
@@ -302,6 +323,30 @@ class NoOverbookingConcurrencyTest {
         assertThat(totalSpacesBooked).isEqualTo(expectedSold);
     }
 
-    private record BookingAttemptResult(int status, String errorCode) {
+    private void assertContiguousReceipts(JdbcTemplate jdbc, UUID windowId, List<String> receipts, int expectedCount) {
+        String groundCode = jdbc.queryForObject(
+                "SELECT ground_code FROM parking_windows WHERE id = ?",
+                String.class,
+                windowId
+        );
+        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+        int startYear = todayUtc.getMonthValue() >= 4 ? todayUtc.getYear() : todayUtc.getYear() - 1;
+        String expectedFy = String.format("%d-%02d", startYear, (startYear + 1) % 100);
+        Set<String> expected = IntStream.rangeClosed(1, expectedCount)
+                .mapToObj(n -> String.format("%s/%s/%06d", groundCode, expectedFy, n))
+                .collect(Collectors.toSet());
+        assertThat(receipts).hasSize(expectedCount);
+        assertThat(receipts).containsExactlyInAnyOrderElementsOf(expected);
+
+        Long lastValue = jdbc.queryForObject(
+                "SELECT last_value FROM receipt_sequences WHERE ground_code = ? AND financial_year = ?",
+                Long.class,
+                groundCode,
+                expectedFy
+        );
+        assertThat(lastValue).isEqualTo((long) expectedCount);
+    }
+
+    private record BookingAttemptResult(int status, String errorCode, String receiptNumber) {
     }
 }

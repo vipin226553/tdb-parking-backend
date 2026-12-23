@@ -68,19 +68,20 @@ class BookingCancellationIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INSUFFICIENT_CAPACITY"));
 
-        // Cancel the 3-space booking -> 3 spaces become available again.
+        // Cancel the 3-space booking -> 3 spaces become available again and receiptNumber is preserved.
         MvcResult cancelResult = mockMvc.perform(post("/api/v1/bookings/{bookingId}/cancel", threeSpaceBookingId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(threeSpaceBookingId))
+                .andExpect(jsonPath("$.receiptNumber").value(org.hamcrest.Matchers.endsWith("/000001")))
                 .andExpect(jsonPath("$.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.cancelledAt").isNotEmpty())
                 .andExpect(jsonPath("$.spacesBooked").value(3))
                 .andExpect(jsonPath("$.remainingSpacesInWindow").value(3))
                 .andReturn();
 
-        String cancelledAt = objectMapper.readTree(cancelResult.getResponse().getContentAsString())
-                .get("cancelledAt")
-                .asText();
+        JsonNode cancelJson = objectMapper.readTree(cancelResult.getResponse().getContentAsString());
+        String cancelledAt = cancelJson.get("cancelledAt").asText();
+        String receiptNumber = cancelJson.get("receiptNumber").asText();
 
         mockMvc.perform(get("/api/v1/parking-windows/{windowId}", windowId))
                 .andExpect(status().isOk())
@@ -89,6 +90,7 @@ class BookingCancellationIntegrationTest {
 
         mockMvc.perform(get("/api/v1/bookings/{bookingId}", threeSpaceBookingId))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptNumber").value(receiptNumber))
                 .andExpect(jsonPath("$.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.cancelledAt").value(cancelledAt));
 
@@ -119,17 +121,18 @@ class BookingCancellationIntegrationTest {
                 .andExpect(jsonPath("$.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.remainingSpacesInWindow").value(3))
                 .andReturn();
-        String firstCancelledAt = objectMapper.readTree(firstCancel.getResponse().getContentAsString())
-                .get("cancelledAt")
-                .asText();
+        JsonNode firstCancelJson = objectMapper.readTree(firstCancel.getResponse().getContentAsString());
+        String firstCancelledAt = firstCancelJson.get("cancelledAt").asText();
+        String firstReceiptNumber = firstCancelJson.get("receiptNumber").asText();
 
         // Book 2 of the freed spaces so live remaining spaces become 1.
         createBooking(windowId, "Meera Menon", "9876543211", 2, List.of("KL02AA1111"), null);
 
-        // Repeat cancel: returns 200 OK, keeps original cancelledAt, and does NOT release spaces again.
+        // Repeat cancel: returns 200 OK, keeps original cancelledAt and receiptNumber, and does NOT release spaces again.
         mockMvc.perform(post("/api/v1/bookings/{bookingId}/cancel", bookingId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(bookingId))
+                .andExpect(jsonPath("$.receiptNumber").value(firstReceiptNumber))
                 .andExpect(jsonPath("$.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.cancelledAt").value(firstCancelledAt))
                 .andExpect(jsonPath("$.remainingSpacesInWindow").value(1));

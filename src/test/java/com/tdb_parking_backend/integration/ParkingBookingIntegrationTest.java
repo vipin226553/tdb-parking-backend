@@ -69,9 +69,10 @@ class ParkingBookingIntegrationTest {
                 .andExpect(jsonPath("$.vehicleRegistrationNumbers[2]").value("KL01EF9012"))
                 .andReturn();
 
-        String bookingId = objectMapper.readTree(bookingResult.getResponse().getContentAsString())
-                .get("id")
-                .asText();
+        JsonNode createdBooking = objectMapper.readTree(bookingResult.getResponse().getContentAsString());
+        String bookingId = createdBooking.get("id").asText();
+        String receiptNumber = createdBooking.get("receiptNumber").asText();
+        assertThat(receiptNumber).matches("^[A-Z0-9]{2,10}/[0-9]{4}-[0-9]{2}/000001$");
 
         mockMvc.perform(get("/api/v1/parking-windows/{windowId}", windowId))
                 .andExpect(status().isOk())
@@ -83,6 +84,7 @@ class ParkingBookingIntegrationTest {
         mockMvc.perform(get("/api/v1/bookings/{bookingId}", bookingId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(bookingId))
+                .andExpect(jsonPath("$.receiptNumber").value(receiptNumber))
                 .andExpect(jsonPath("$.pilgrimName").value("Arjun Nair"))
                 .andExpect(jsonPath("$.spacesBooked").value(3))
                 .andExpect(jsonPath("$.remainingSpacesInWindow").value(7));
@@ -284,6 +286,7 @@ class ParkingBookingIntegrationTest {
                         .content(payload))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.groundName").value(groundName))
+                .andExpect(jsonPath("$.groundCode").isNotEmpty())
                 .andExpect(jsonPath("$.capacity").value(capacity))
                 .andExpect(jsonPath("$.bookedSpaces").value(0))
                 .andExpect(jsonPath("$.remainingSpaces").value(capacity))

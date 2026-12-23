@@ -37,6 +37,9 @@ public class ParkingWindow implements Serializable {
     @Column(name = "ground_name", nullable = false, length = 100)
     private String groundName;
 
+    @Column(name = "ground_code", nullable = false, length = 10)
+    private String groundCode;
+
     @Column(name = "window_date", nullable = false)
     private LocalDate windowDate;
 
