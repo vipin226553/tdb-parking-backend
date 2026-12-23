@@ -28,10 +28,6 @@ ALTER TABLE parking_windows ADD CONSTRAINT chk_parking_windows_ground_code_upper
     CHECK (ground_code = UPPER(ground_code));
 
 CREATE INDEX idx_parking_windows_ground_code ON parking_windows (ground_code);
---rollback DROP INDEX idx_parking_windows_ground_code;
---rollback ALTER TABLE parking_windows DROP CONSTRAINT chk_parking_windows_ground_code_upper;
---rollback ALTER TABLE parking_windows DROP CONSTRAINT chk_parking_windows_ground_code_len;
---rollback ALTER TABLE parking_windows DROP COLUMN ground_code;
 
 --changeset tdb:008-create-receipt-sequences
 CREATE TABLE receipt_sequences (
