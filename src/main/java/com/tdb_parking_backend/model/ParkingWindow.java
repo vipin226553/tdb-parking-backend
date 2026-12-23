@@ -17,6 +17,7 @@ import java.io.Serializable;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.UUID;
 
 @Data
@@ -78,5 +79,27 @@ public class ParkingWindow implements Serializable {
 
         this.bookedSpaces += spaces;
         this.updatedAt = now;
+    }
+
+    public void releaseSpaces(int spaces, Instant now) {
+        if (spaces < 1) {
+            throw new IllegalArgumentException(
+                    "Spaces to release must be at least 1"
+            );
+        }
+
+        if (spaces > this.bookedSpaces) {
+            throw new IllegalStateException(
+                    "Cannot release more spaces than are currently booked"
+            );
+        }
+
+        this.bookedSpaces -= spaces;
+        this.updatedAt = now;
+    }
+
+    public boolean hasStarted(Instant now, ZoneId zoneId) {
+        Instant windowStart = this.windowDate.atTime(this.startTime).atZone(zoneId).toInstant();
+        return !now.isBefore(windowStart);
     }
 }

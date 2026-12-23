@@ -5,12 +5,14 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.tdb_parking_backend.dto.BookingCreationResult;
 import com.tdb_parking_backend.dto.BookingResponse;
 import com.tdb_parking_backend.dto.CreateBookingRequest;
+import com.tdb_parking_backend.exception.BookingCancellationNotAllowedException;
 import com.tdb_parking_backend.exception.IdempotencyConflictException;
 import com.tdb_parking_backend.exception.InsufficientCapacityException;
 import com.tdb_parking_backend.exception.InvalidRequestException;
 import com.tdb_parking_backend.exception.ResourceNotFoundException;
 import com.tdb_parking_backend.model.Booking;
 import com.tdb_parking_backend.model.BookingIdempotencyKey;
+import com.tdb_parking_backend.model.BookingStatus;
 import com.tdb_parking_backend.model.ParkingWindow;
 import com.tdb_parking_backend.model.SalesChannel;
 import com.tdb_parking_backend.repository.BookingIdempotencyKeyRepository;
@@ -239,6 +241,7 @@ class BookingServiceTest {
                 .phoneNumber("+919876543210")
                 .spacesBooked(1)
                 .salesChannel(SalesChannel.GATE_COUNTER)
+                .status(BookingStatus.CONFIRMED)
                 .remainingSpacesInWindow(9)
                 .vehicleRegistrationNumbers(List.of("KL01AB1234"))
                 .createdAt(FIXED_NOW)
@@ -355,6 +358,115 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.getBooking(missingId))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining(missingId.toString());
+    }
+
+    @Test
+    void cancelBooking_releasesSpacesAndMarksBookingCancelled() {
+        UUID windowId = UUID.randomUUID();
+        UUID bookingId = UUID.randomUUID();
+        ParkingWindow window = createWindow(windowId, 3);
+        window.reserveSpaces(3, FIXED_NOW);
+
+        Booking booking = createBooking(bookingId, window, 3);
+        when(bookingRepository.findWindowIdById(bookingId)).thenReturn(Optional.of(windowId));
+        when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(bookingRepository.findByIdWithDetails(bookingId)).thenReturn(Optional.of(booking));
+
+        BookingResponse response = bookingService.cancelBooking(bookingId);
+
+        assertThat(response.getId()).isEqualTo(bookingId);
+        assertThat(response.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+        assertThat(response.getCancelledAt()).isEqualTo(FIXED_NOW);
+        assertThat(response.getSpacesBooked()).isEqualTo(3);
+        assertThat(response.getRemainingSpacesInWindow()).isEqualTo(3);
+        assertThat(window.getBookedSpaces()).isZero();
+        assertThat(window.getRemainingSpaces()).isEqualTo(3);
+    }
+
+    @Test
+    void cancelBooking_isIdempotentWhenAlreadyCancelledEvenAfterWindowStarts() {
+        UUID windowId = UUID.randomUUID();
+        UUID bookingId = UUID.randomUUID();
+        Instant originalCancelTime = Instant.parse("2026-12-23T05:00:00Z");
+        ParkingWindow window = ParkingWindow.builder()
+                .id(windowId)
+                .groundName("Nilakkal Ground A")
+                .windowDate(LocalDate.of(2026, 12, 23))
+                .startTime(LocalTime.of(6, 0))
+                .capacity(5)
+                .bookedSpaces(2)
+                .createdAt(FIXED_NOW.minusSeconds(7200))
+                .updatedAt(originalCancelTime)
+                .build();
+
+        Booking booking = createBooking(bookingId, window, 3);
+        booking.cancel(originalCancelTime);
+
+        when(bookingRepository.findWindowIdById(bookingId)).thenReturn(Optional.of(windowId));
+        when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(bookingRepository.findByIdWithDetails(bookingId)).thenReturn(Optional.of(booking));
+
+        BookingResponse response = bookingService.cancelBooking(bookingId);
+
+        assertThat(response.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+        assertThat(response.getCancelledAt()).isEqualTo(originalCancelTime);
+        assertThat(response.getRemainingSpacesInWindow()).isEqualTo(3);
+        assertThat(window.getBookedSpaces()).isEqualTo(2);
+    }
+
+    @Test
+    void cancelBooking_rejectsWhenWindowHasStartedOrIsAtStartTime() {
+        UUID windowId = UUID.randomUUID();
+        UUID bookingId = UUID.randomUUID();
+        // FIXED_NOW is 2026-12-23T06:30:00Z -> exact start time counts as started.
+        ParkingWindow startedWindow = ParkingWindow.builder()
+                .id(windowId)
+                .groundName("Nilakkal Ground A")
+                .windowDate(LocalDate.of(2026, 12, 23))
+                .startTime(LocalTime.of(6, 30))
+                .capacity(5)
+                .bookedSpaces(3)
+                .createdAt(FIXED_NOW.minusSeconds(3600))
+                .updatedAt(FIXED_NOW.minusSeconds(3600))
+                .build();
+
+        Booking booking = createBooking(bookingId, startedWindow, 3);
+        when(bookingRepository.findWindowIdById(bookingId)).thenReturn(Optional.of(windowId));
+        when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(startedWindow));
+        when(bookingRepository.findByIdWithDetails(bookingId)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> bookingService.cancelBooking(bookingId))
+                .isInstanceOf(BookingCancellationNotAllowedException.class)
+                .hasMessageContaining(bookingId.toString());
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+        assertThat(booking.getCancelledAt()).isNull();
+        assertThat(startedWindow.getBookedSpaces()).isEqualTo(3);
+    }
+
+    @Test
+    void cancelBooking_throwsWhenBookingNotFound() {
+        UUID missingId = UUID.randomUUID();
+        when(bookingRepository.findWindowIdById(missingId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> bookingService.cancelBooking(missingId))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining(missingId.toString());
+        verify(parkingWindowRepository, never()).findByIdForUpdate(any());
+    }
+
+    private Booking createBooking(UUID bookingId, ParkingWindow window, int spaces) {
+        Booking booking = Booking.builder()
+                .id(bookingId)
+                .parkingWindow(window)
+                .pilgrimName("Arjun Nair")
+                .phoneNumber("+919876543210")
+                .spacesBooked(spaces)
+                .salesChannel(SalesChannel.ONLINE)
+                .createdAt(FIXED_NOW.minusSeconds(600))
+                .build();
+        booking.addVehicle("KL01AB1234");
+        return booking;
     }
 
     private ParkingWindow createWindow(UUID windowId, int capacity) {

@@ -58,6 +58,14 @@ public class Booking implements Serializable {
     @Column(name = "sales_channel", nullable = false, length = 20)
     private SalesChannel salesChannel = SalesChannel.ONLINE;
 
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    private BookingStatus status = BookingStatus.CONFIRMED;
+
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -73,6 +81,18 @@ public class Booking implements Serializable {
                         .registrationNumber(registrationNumber)
                         .build()
         );
+    }
+
+    public boolean isCancelled() {
+        return this.status == BookingStatus.CANCELLED;
+    }
+
+    public void cancel(Instant now) {
+        if (isCancelled()) {
+            throw new IllegalStateException("Booking is already cancelled");
+        }
+        this.status = BookingStatus.CANCELLED;
+        this.cancelledAt = now;
     }
 
     public List<String> getVehicleRegistrationNumbers() {

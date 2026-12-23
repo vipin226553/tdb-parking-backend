@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-23
+
+### Added
+- **P4 – Cancellation**
+  - Added `POST /api/v1/bookings/{bookingId}/cancel` to cancel a booking and release its spaces back to the parking window.
+  - Added `BookingStatus` (`CONFIRMED`, `CANCELLED`) and `cancelledAt` fields on `Booking` and `BookingResponse`.
+  - Added Liquibase changelog `004-add-booking-status.sql` (`tdb:006-add-booking-status`) adding `status`, `cancelled_at`, and consistency CHECK constraints to `bookings`.
+  - Added `ParkingWindow.releaseSpaces(...)` and `ParkingWindow.hasStarted(...)` helpers.
+  - Added `ErrorCode.WINDOW_ALREADY_STARTED` and `BookingCancellationNotAllowedException` (`409 Conflict`) to reject cancellation once a window has started (`now >= windowStart` in UTC).
+  - Documented idempotent repeated cancellation (`200 OK`, no-op, preserving original `cancelledAt` and live `remainingSpacesInWindow`) in `README.md` and `BookingService.cancelBooking`.
+  - Added unit tests in `BookingServiceTest` and integration tests in `BookingCancellationIntegrationTest` (including full-window space release, repeated cancellation idempotency, started-window rejection, concurrent cancellations, and create-retry idempotency after cancellation).
+
 ## [0.1.2] - 2026-12-23
 
 ### Added
