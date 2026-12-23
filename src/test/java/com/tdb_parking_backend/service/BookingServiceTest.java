@@ -2,6 +2,7 @@ package com.tdb_parking_backend.service;
 
 import com.tdb_parking_backend.model.Booking;
 import com.tdb_parking_backend.model.ParkingWindow;
+import com.tdb_parking_backend.model.SalesChannel;
 import com.tdb_parking_backend.dto.BookingResponse;
 import com.tdb_parking_backend.dto.CreateBookingRequest;
 import com.tdb_parking_backend.exception.InsufficientCapacityException;
@@ -76,6 +77,7 @@ class BookingServiceTest {
 
         assertThat(response.getPilgrimName()).isEqualTo("Arjun Nair");
         assertThat(response.getSpacesBooked()).isEqualTo(3);
+        assertThat(response.getSalesChannel()).isEqualTo(SalesChannel.ONLINE);
         assertThat(response.getRemainingSpacesInWindow()).isEqualTo(7);
         assertThat(response.getVehicleRegistrationNumbers())
                 .containsExactly("KL01AB1234", "KL01CD5678", "KL01EF9012");
@@ -102,12 +104,14 @@ class BookingServiceTest {
                 "Arjun Nair",
                 "9876543210",
                 3,
-                List.of("KL01AB1234")
+                List.of("KL01AB1234"),
+                SalesChannel.GATE_COUNTER
         );
 
         BookingResponse response = bookingService.createBooking(windowId, request);
 
         assertThat(response.getSpacesBooked()).isEqualTo(3);
+        assertThat(response.getSalesChannel()).isEqualTo(SalesChannel.GATE_COUNTER);
         assertThat(response.getRemainingSpacesInWindow()).isEqualTo(7);
     }
 

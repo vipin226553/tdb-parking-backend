@@ -20,8 +20,6 @@ server:
   port: 8085
 
 spring:
-  profiles:
-    active: dev-local
   application:
     name: tdb-parking-backend
   mvc:

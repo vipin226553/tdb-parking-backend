@@ -6,5 +6,6 @@
         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
 
     <include file="db/changelog/changes/001-create-parking-table.sql"/>
+    <include file="db/changelog/changes/002-add-booking-sales-channel.sql"/>
 
 </databaseChangeLog>
