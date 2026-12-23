@@ -20,6 +20,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -41,6 +44,8 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final BookingIdempotencyKeyRepository idempotencyKeyRepository;
     private final BookingTransactionService bookingTransactionService;
+    private final ReceiptNumberService receiptNumberService;
+    private final Clock clock;
 
     public BookingResponse createBooking(UUID windowId, CreateBookingRequest request) {
         return createBookingWithIdempotency(windowId, request, null).booking();
@@ -81,6 +86,12 @@ public class BookingService {
             }
         }
 
+        // Capture a single instant so sequence initialization and allocation always agree
+        // on the same financial year, even across midnight on 31 March -> 1 April.
+        Instant now = Instant.now(clock);
+        LocalDate bookingDate = LocalDate.ofInstant(now, clock.getZone());
+        receiptNumberService.ensureSequenceExistsForWindow(windowId, bookingDate);
+
         try {
             return bookingTransactionService.createBookingTransactional(
                     windowId,
@@ -90,7 +101,8 @@ public class BookingService {
                     normalizedVehicles,
                     salesChannel,
                     idempotencyKey,
-                    requestHash
+                    requestHash,
+                    now
             );
         } catch (DataIntegrityViolationException ex) {
             // Handles concurrent requests carrying the same Idempotency-Key across different windows.

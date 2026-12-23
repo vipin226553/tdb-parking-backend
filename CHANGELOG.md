@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-23
+
+### Added
+- **P5 – Sequential Receipt Numbers**
+  - Added gap-free receipt numbers in the format `{GROUND_CODE}/{FINANCIAL_YEAR}/{SEQUENCE}` (for example `NLK/2026-27/000312`) using an April-to-March financial year derived from booking creation time (`Clock` timezone, UTC by default).
+  - Added optional `groundCode` on `CreateParkingWindowRequest` (normalized uppercase `^[A-Z0-9]{2,10}$`, with deterministic fallback derived from `groundName` when omitted) and exposed `groundCode` on `ParkingWindowResponse`.
+  - Exposed immutable `receiptNumber` on `Booking` and `BookingResponse`.
+  - Added Liquibase changelog `005-add-receipt-number.sql` (`tdb:007`, `tdb:008`, `tdb:009`) adding `parking_windows.ground_code`, creating transactional counter table `receipt_sequences`, and adding unique `bookings.receipt_number`.
+  - Added `ReceiptSequence`, `ReceiptSequenceId`, `ReceiptSequenceRepository`, `ReceiptSequenceBootstrapService`, and `ReceiptNumberService` with pre-transaction bootstrap and hierarchical pessimistic row locking (`parking_windows` → `receipt_sequences`).
+  - Added unit tests in `ReceiptNumberServiceTest` and integration tests in `ReceiptNumberIntegrationTest`, and updated `BookingServiceTest` and `ParkingWindowServiceTest`.
+  - Documented receipt number format, financial year boundaries, gap-free concurrency design, schema migration, API examples, and test coverage in `README.md`.
+
 ## [0.1.3] - 2026-12-23
 
 ### Added

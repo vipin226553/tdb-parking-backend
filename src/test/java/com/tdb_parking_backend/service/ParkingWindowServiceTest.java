@@ -60,6 +60,7 @@ class ParkingWindowServiceTest {
         ParkingWindowResponse response = parkingWindowService.createWindow(request);
 
         assertThat(response.getGroundName()).isEqualTo("Nilakkal Ground A");
+        assertThat(response.getGroundCode()).isEqualTo(ReceiptNumberService.resolveGroundCode(null, "Nilakkal Ground A"));
         assertThat(response.getDate()).isEqualTo(LocalDate.of(2026, 12, 24));
         assertThat(response.getStartTime()).isEqualTo(LocalTime.of(8, 0));
         assertThat(response.getCapacity()).isEqualTo(10);
@@ -67,6 +68,26 @@ class ParkingWindowServiceTest {
         assertThat(response.getRemainingSpaces()).isEqualTo(10);
         assertThat(response.getCreatedAt()).isEqualTo(FIXED_NOW);
         verify(parkingWindowRepository).save(any(ParkingWindow.class));
+    }
+
+    @Test
+    void createWindow_normalizesExplicitGroundCodeToUppercase() {
+        CreateParkingWindowRequest request = new CreateParkingWindowRequest(
+                "Nilakkal Ground A",
+                "nlk",
+                LocalDate.of(2026, 12, 24),
+                LocalTime.of(8, 0),
+                10
+        );
+        when(parkingWindowRepository.existsByGroundNameIgnoreCaseAndWindowDateAndStartTime(
+                "Nilakkal Ground A", request.getDate(), request.getStartTime()
+        )).thenReturn(false);
+        when(parkingWindowRepository.save(any(ParkingWindow.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        ParkingWindowResponse response = parkingWindowService.createWindow(request);
+
+        assertThat(response.getGroundCode()).isEqualTo("NLK");
     }
 
     @Test

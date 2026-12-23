@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
@@ -35,6 +36,7 @@ public class BookingTransactionService {
     private final ParkingWindowRepository parkingWindowRepository;
     private final BookingRepository bookingRepository;
     private final BookingIdempotencyKeyRepository idempotencyKeyRepository;
+    private final ReceiptNumberService receiptNumberService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
@@ -47,7 +49,8 @@ public class BookingTransactionService {
             List<String> normalizedVehicles,
             SalesChannel salesChannel,
             String idempotencyKey,
-            String requestHash
+            String requestHash,
+            Instant now
     ) {
         ParkingWindow window = parkingWindowRepository.findByIdForUpdate(windowId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -69,11 +72,13 @@ public class BookingTransactionService {
             throw new InsufficientCapacityException(spacesToBook, remaining);
         }
 
-        Instant now = Instant.now(clock);
         window.reserveSpaces(spacesToBook, now);
+        LocalDate bookingDate = LocalDate.ofInstant(now, clock.getZone());
+        String receiptNumber = receiptNumberService.allocateNextReceiptNumber(window.getGroundCode(), bookingDate);
 
         Booking booking = Booking.builder()
                 .parkingWindow(window)
+                .receiptNumber(receiptNumber)
                 .pilgrimName(pilgrimName)
                 .phoneNumber(phoneNumber)
                 .spacesBooked(spacesToBook)
