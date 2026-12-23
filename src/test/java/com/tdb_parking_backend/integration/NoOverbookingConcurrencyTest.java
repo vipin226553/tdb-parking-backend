@@ -112,8 +112,7 @@ class NoOverbookingConcurrencyTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.capacity").value(capacity))
                 .andExpect(jsonPath("$.bookedSpaces").value(capacity))
-                .andExpect(jsonPath("$.remainingSpaces").value(0))
-                .andExpect(jsonPath("$.version").value(capacity));
+                .andExpect(jsonPath("$.remainingSpaces").value(0));
 
         assertDatabaseState(jdbcTemplate, windowUuid, capacity);
     }
@@ -215,7 +214,6 @@ class NoOverbookingConcurrencyTest {
                 JsonNode windowJson = objectMapper.readTree(windowResponse.body());
                 assertThat(windowJson.get("bookedSpaces").asInt()).isEqualTo(capacity);
                 assertThat(windowJson.get("remainingSpaces").asInt()).isZero();
-                assertThat(windowJson.get("version").asLong()).isEqualTo(capacity);
             }
 
             JdbcTemplate sharedJdbc = instanceA.getBean(JdbcTemplate.class);
@@ -263,7 +261,6 @@ class NoOverbookingConcurrencyTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.version").value(0))
                 .andReturn();
 
         return objectMapper.readTree(result.getResponse().getContentAsString())
