@@ -7,5 +7,6 @@
 
     <include file="db/changelog/changes/001-create-parking-table.sql"/>
     <include file="db/changelog/changes/002-add-booking-sales-channel.sql"/>
+    <include file="db/changelog/changes/003-create-booking-idempotency-keys.sql"/>
 
 </databaseChangeLog>

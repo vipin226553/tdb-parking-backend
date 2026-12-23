@@ -1,39 +1,59 @@
 package com.tdb_parking_backend.service;
 
-import com.tdb_parking_backend.model.Booking;
-import com.tdb_parking_backend.model.ParkingWindow;
-import com.tdb_parking_backend.model.SalesChannel;
+import com.tdb_parking_backend.dto.BookingCreationResult;
 import com.tdb_parking_backend.dto.BookingResponse;
 import com.tdb_parking_backend.dto.CreateBookingRequest;
 import com.tdb_parking_backend.exception.ErrorCode;
-import com.tdb_parking_backend.exception.InsufficientCapacityException;
 import com.tdb_parking_backend.exception.InvalidRequestException;
 import com.tdb_parking_backend.exception.ResourceNotFoundException;
+import com.tdb_parking_backend.model.Booking;
+import com.tdb_parking_backend.model.BookingIdempotencyKey;
+import com.tdb_parking_backend.model.SalesChannel;
+import com.tdb_parking_backend.repository.BookingIdempotencyKeyRepository;
 import com.tdb_parking_backend.repository.BookingRepository;
-import com.tdb_parking_backend.repository.ParkingWindowRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Clock;
-import java.time.Instant;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class BookingService {
 
-    private final ParkingWindowRepository parkingWindowRepository;
-    private final BookingRepository bookingRepository;
-    private final Clock clock;
+    public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+    private static final Pattern IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
 
-    @Transactional
+    private final BookingRepository bookingRepository;
+    private final BookingIdempotencyKeyRepository idempotencyKeyRepository;
+    private final BookingTransactionService bookingTransactionService;
+
     public BookingResponse createBooking(UUID windowId, CreateBookingRequest request) {
+        return createBookingWithIdempotency(windowId, request, null).booking();
+    }
+
+    public BookingCreationResult createBookingWithIdempotency(
+            UUID windowId,
+            CreateBookingRequest request,
+            String rawIdempotencyKey
+    ) {
+        String idempotencyKey = normalizeAndValidateIdempotencyKey(rawIdempotencyKey);
+        String pilgrimName = request.getPilgrimName().trim();
+        String phoneNumber = request.getPhoneNumber().trim();
         List<String> normalizedVehicles = normalizeAndValidateVehicles(request.getVehicleRegistrationNumbers());
         int spacesToBook = request.getSpacesBooked() != null ? request.getSpacesBooked() : normalizedVehicles.size();
 
@@ -45,37 +65,43 @@ public class BookingService {
             );
         }
 
-        ParkingWindow window = parkingWindowRepository.findByIdForUpdate(windowId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        ErrorCode.WINDOW_NOT_FOUND,
-                        "Parking window not found with id: " + windowId
-                ));
-
-        int remaining = window.getRemainingSpaces();
-        if (spacesToBook > remaining) {
-            throw new InsufficientCapacityException(spacesToBook, remaining);
-        }
-
-        Instant now = Instant.now(clock);
-        window.reserveSpaces(spacesToBook, now);
-
         SalesChannel salesChannel = request.getSalesChannel() != null
                 ? request.getSalesChannel()
                 : SalesChannel.ONLINE;
 
-        Booking booking = Booking.builder()
-                .parkingWindow(window)
-                .pilgrimName(request.getPilgrimName().trim())
-                .phoneNumber(request.getPhoneNumber().trim())
-                .spacesBooked(spacesToBook)
-                .salesChannel(salesChannel)
-                .createdAt(now)
-                .build();
-        for (String registrationNumber : normalizedVehicles) {
-            booking.addVehicle(registrationNumber);
+        String requestHash = idempotencyKey != null
+                ? computeRequestHash(windowId, pilgrimName, phoneNumber, spacesToBook, salesChannel, normalizedVehicles)
+                : null;
+
+        // Fast-path replay lookup without acquiring the parking window row lock.
+        if (idempotencyKey != null) {
+            Optional<BookingIdempotencyKey> existing = idempotencyKeyRepository.findById(idempotencyKey);
+            if (existing.isPresent()) {
+                return bookingTransactionService.resolveReplay(existing.get(), idempotencyKey, requestHash);
+            }
         }
-        Booking saved = bookingRepository.save(booking);
-        return BookingResponse.from(saved);
+
+        try {
+            return bookingTransactionService.createBookingTransactional(
+                    windowId,
+                    pilgrimName,
+                    phoneNumber,
+                    spacesToBook,
+                    normalizedVehicles,
+                    salesChannel,
+                    idempotencyKey,
+                    requestHash
+            );
+        } catch (DataIntegrityViolationException ex) {
+            // Handles concurrent requests carrying the same Idempotency-Key across different windows.
+            if (idempotencyKey != null) {
+                Optional<BookingIdempotencyKey> existing = idempotencyKeyRepository.findById(idempotencyKey);
+                if (existing.isPresent()) {
+                    return bookingTransactionService.resolveReplay(existing.get(), idempotencyKey, requestHash);
+                }
+            }
+            throw ex;
+        }
     }
 
     @Transactional(readOnly = true)
@@ -86,6 +112,21 @@ public class BookingService {
                         "Booking not found with id: " + bookingId
                 ));
         return BookingResponse.from(booking);
+    }
+
+    private String normalizeAndValidateIdempotencyKey(String rawKey) {
+        if (rawKey == null) {
+            return null;
+        }
+        String trimmed = rawKey.trim();
+        if (!IDEMPOTENCY_KEY_PATTERN.matcher(trimmed).matches()) {
+            throw new InvalidRequestException(
+                    "Request validation failed",
+                    IDEMPOTENCY_KEY_HEADER,
+                    "must be 1 to 128 characters containing letters, digits, dots, underscores, colons, or hyphens"
+            );
+        }
+        return trimmed;
     }
 
     private List<String> normalizeAndValidateVehicles(List<String> rawVehicles) {
@@ -110,5 +151,43 @@ public class BookingService {
             normalized.add(value);
         }
         return normalized;
+    }
+
+    private String computeRequestHash(
+            UUID windowId,
+            String pilgrimName,
+            String phoneNumber,
+            int spacesToBook,
+            SalesChannel salesChannel,
+            List<String> normalizedVehicles
+    ) {
+        List<String> sortedVehicles = new ArrayList<>(normalizedVehicles);
+        sortedVehicles.sort(Comparator.naturalOrder());
+
+        MessageDigest digest = newSha256();
+        updateLengthPrefixedField(digest, windowId.toString());
+        updateLengthPrefixedField(digest, pilgrimName);
+        updateLengthPrefixedField(digest, phoneNumber);
+        updateLengthPrefixedField(digest, String.valueOf(spacesToBook));
+        updateLengthPrefixedField(digest, salesChannel.name());
+        updateLengthPrefixedField(digest, String.valueOf(sortedVehicles.size()));
+        for (String vehicle : sortedVehicles) {
+            updateLengthPrefixedField(digest, vehicle);
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 algorithm not available", ex);
+        }
+    }
+
+    private static void updateLengthPrefixedField(MessageDigest digest, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+        digest.update(bytes);
     }
 }

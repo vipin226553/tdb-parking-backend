@@ -1,20 +1,28 @@
 package com.tdb_parking_backend.service;
 
-import com.tdb_parking_backend.model.Booking;
-import com.tdb_parking_backend.model.ParkingWindow;
-import com.tdb_parking_backend.model.SalesChannel;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.tdb_parking_backend.dto.BookingCreationResult;
 import com.tdb_parking_backend.dto.BookingResponse;
 import com.tdb_parking_backend.dto.CreateBookingRequest;
+import com.tdb_parking_backend.exception.IdempotencyConflictException;
 import com.tdb_parking_backend.exception.InsufficientCapacityException;
 import com.tdb_parking_backend.exception.InvalidRequestException;
 import com.tdb_parking_backend.exception.ResourceNotFoundException;
+import com.tdb_parking_backend.model.Booking;
+import com.tdb_parking_backend.model.BookingIdempotencyKey;
+import com.tdb_parking_backend.model.ParkingWindow;
+import com.tdb_parking_backend.model.SalesChannel;
+import com.tdb_parking_backend.repository.BookingIdempotencyKeyRepository;
 import com.tdb_parking_backend.repository.BookingRepository;
 import com.tdb_parking_backend.repository.ParkingWindowRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -43,26 +51,30 @@ class BookingServiceTest {
     @Mock
     private BookingRepository bookingRepository;
 
+    @Mock
+    private BookingIdempotencyKeyRepository idempotencyKeyRepository;
+
+    private ObjectMapper objectMapper;
     private BookingService bookingService;
 
     @BeforeEach
     void setUp() {
         Clock fixedClock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
-        bookingService = new BookingService(parkingWindowRepository, bookingRepository, fixedClock);
+        objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        BookingTransactionService transactionService = new BookingTransactionService(
+                parkingWindowRepository,
+                bookingRepository,
+                idempotencyKeyRepository,
+                objectMapper,
+                fixedClock
+        );
+        bookingService = new BookingService(bookingRepository, idempotencyKeyRepository, transactionService);
     }
 
     @Test
     void createBooking_derivesSpacesFromVehicleListAndUpdatesRemaining() {
         UUID windowId = UUID.randomUUID();
-        ParkingWindow window = ParkingWindow.builder()
-                .groundName("Nilakkal Ground A")
-                .windowDate(LocalDate.of(2026, 12, 24))
-                .startTime(LocalTime.of(8, 0))
-                .capacity(10)
-                .bookedSpaces(0)
-                .createdAt(FIXED_NOW)
-                .updatedAt(FIXED_NOW)
-                .build();
+        ParkingWindow window = createWindow(windowId, 10);
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -83,20 +95,13 @@ class BookingServiceTest {
                 .containsExactly("KL01AB1234", "KL01CD5678", "KL01EF9012");
         assertThat(window.getBookedSpaces()).isEqualTo(3);
         assertThat(window.getRemainingSpaces()).isEqualTo(7);
+        verify(idempotencyKeyRepository, never()).saveAndFlush(any());
     }
 
     @Test
     void createBooking_supportsExplicitSpacesGreaterThanVehicleCount() {
         UUID windowId = UUID.randomUUID();
-        ParkingWindow window = ParkingWindow.builder()
-                .groundName("Nilakkal Ground A")
-                .windowDate(LocalDate.of(2026, 12, 24))
-                .startTime(LocalTime.of(8, 0))
-                .capacity(10)
-                .bookedSpaces(0)
-                .createdAt(FIXED_NOW)
-                .updatedAt(FIXED_NOW)
-                .build();
+        ParkingWindow window = createWindow(windowId, 10);
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -116,17 +121,185 @@ class BookingServiceTest {
     }
 
     @Test
+    void createBookingWithIdempotency_storesRecordAndReturnsOriginalSnapshotOnReplay() {
+        UUID windowId = UUID.randomUUID();
+        UUID bookingId = UUID.randomUUID();
+        String key = "gate-01-req-0001";
+        ParkingWindow window = createWindow(windowId, 10);
+
+        when(idempotencyKeyRepository.findById(key)).thenReturn(Optional.empty());
+        when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
+            Booking booking = invocation.getArgument(0);
+            booking.setId(bookingId);
+            return booking;
+        });
+
+        CreateBookingRequest request = new CreateBookingRequest(
+                "Arjun Nair",
+                "+919876543210",
+                null,
+                List.of("KL01AB1234", "KL01CD5678"),
+                SalesChannel.GATE_COUNTER
+        );
+
+        BookingCreationResult firstResult = bookingService.createBookingWithIdempotency(windowId, request, key);
+
+        assertThat(firstResult.statusCode()).isEqualTo(201);
+        assertThat(firstResult.replayed()).isFalse();
+        assertThat(firstResult.booking().getId()).isEqualTo(bookingId);
+        assertThat(firstResult.booking().getRemainingSpacesInWindow()).isEqualTo(8);
+
+        ArgumentCaptor<BookingIdempotencyKey> recordCaptor = ArgumentCaptor.forClass(BookingIdempotencyKey.class);
+        verify(idempotencyKeyRepository).saveAndFlush(recordCaptor.capture());
+        BookingIdempotencyKey storedRecord = recordCaptor.getValue();
+        assertThat(storedRecord.getIdempotencyKey()).isEqualTo(key);
+        assertThat(storedRecord.getWindowId()).isEqualTo(windowId);
+        assertThat(storedRecord.getResponseStatus()).isEqualTo(201);
+
+        // Simulate retry with vehicle order/case variation
+        when(idempotencyKeyRepository.findById(key)).thenReturn(Optional.of(storedRecord));
+        CreateBookingRequest retryRequest = new CreateBookingRequest(
+                " Arjun Nair ",
+                "+919876543210",
+                2,
+                List.of(" kl01cd5678 ", "kl01ab1234"),
+                SalesChannel.GATE_COUNTER
+        );
+
+        BookingCreationResult replayResult = bookingService.createBookingWithIdempotency(windowId, retryRequest, " " + key + " ");
+
+        assertThat(replayResult.statusCode()).isEqualTo(201);
+        assertThat(replayResult.replayed()).isTrue();
+        assertThat(replayResult.booking()).isEqualTo(firstResult.booking());
+        verify(parkingWindowRepository).findByIdForUpdate(windowId);
+    }
+
+    @Test
+    void createBookingWithIdempotency_rejectsReusedKeyWithDifferentPayload() {
+        UUID windowId = UUID.randomUUID();
+        UUID bookingId = UUID.randomUUID();
+        String key = "gate-01-req-0002";
+        ParkingWindow window = createWindow(windowId, 10);
+
+        when(idempotencyKeyRepository.findById(key)).thenReturn(Optional.empty());
+        when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
+            Booking booking = invocation.getArgument(0);
+            booking.setId(bookingId);
+            return booking;
+        });
+
+        CreateBookingRequest original = new CreateBookingRequest(
+                "Arjun Nair",
+                "+919876543210",
+                2,
+                List.of("KL01AB1234"),
+                SalesChannel.GATE_COUNTER
+        );
+        bookingService.createBookingWithIdempotency(windowId, original, key);
+
+        ArgumentCaptor<BookingIdempotencyKey> recordCaptor = ArgumentCaptor.forClass(BookingIdempotencyKey.class);
+        verify(idempotencyKeyRepository).saveAndFlush(recordCaptor.capture());
+        when(idempotencyKeyRepository.findById(key)).thenReturn(Optional.of(recordCaptor.getValue()));
+
+        CreateBookingRequest modified = new CreateBookingRequest(
+                "Arjun Nair",
+                "+919876543210",
+                3,
+                List.of("KL01AB1234"),
+                SalesChannel.GATE_COUNTER
+        );
+
+        assertThatThrownBy(() -> bookingService.createBookingWithIdempotency(windowId, modified, key))
+                .isInstanceOf(IdempotencyConflictException.class)
+                .hasMessageContaining(key);
+    }
+
+    @Test
+    void createBookingWithIdempotency_handlesConcurrentInsertConflictByReplayingCommittedRecord() throws Exception {
+        UUID windowId = UUID.randomUUID();
+        String key = "gate-01-race-key";
+        ParkingWindow window = createWindow(windowId, 10);
+        CreateBookingRequest request = new CreateBookingRequest(
+                "Arjun Nair",
+                "+919876543210",
+                1,
+                List.of("KL01AB1234"),
+                SalesChannel.GATE_COUNTER
+        );
+
+        BookingResponse committedResponse = BookingResponse.builder()
+                .id(UUID.randomUUID())
+                .windowId(windowId)
+                .groundName("Nilakkal Ground A")
+                .date(LocalDate.of(2026, 12, 24))
+                .startTime(LocalTime.of(8, 0))
+                .pilgrimName("Arjun Nair")
+                .phoneNumber("+919876543210")
+                .spacesBooked(1)
+                .salesChannel(SalesChannel.GATE_COUNTER)
+                .remainingSpacesInWindow(9)
+                .vehicleRegistrationNumbers(List.of("KL01AB1234"))
+                .createdAt(FIXED_NOW)
+                .build();
+
+        when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
+            Booking booking = invocation.getArgument(0);
+            booking.setId(committedResponse.getId());
+            return booking;
+        });
+
+        ArgumentCaptor<BookingIdempotencyKey> savedCaptor = ArgumentCaptor.forClass(BookingIdempotencyKey.class);
+        when(idempotencyKeyRepository.saveAndFlush(savedCaptor.capture()))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"));
+        when(idempotencyKeyRepository.findById(key))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.empty())
+                .thenAnswer(invocation -> Optional.of(BookingIdempotencyKey.builder()
+                        .idempotencyKey(key)
+                        .windowId(windowId)
+                        .requestHash(savedCaptor.getValue().getRequestHash())
+                        .responseStatus(201)
+                        .responseBody(objectMapper.writeValueAsString(committedResponse))
+                        .createdAt(FIXED_NOW)
+                        .build()));
+
+        BookingCreationResult result = bookingService.createBookingWithIdempotency(windowId, request, key);
+
+        assertThat(result.statusCode()).isEqualTo(201);
+        assertThat(result.replayed()).isTrue();
+        assertThat(result.booking()).isEqualTo(committedResponse);
+    }
+
+    @Test
+    void createBookingWithIdempotency_rejectsBlankOrInvalidKey() {
+        UUID windowId = UUID.randomUUID();
+        CreateBookingRequest request = new CreateBookingRequest(
+                "Arjun Nair",
+                "+919876543210",
+                1,
+                List.of("KL01AB1234")
+        );
+
+        assertThatThrownBy(() -> bookingService.createBookingWithIdempotency(windowId, request, "   "))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("Request validation failed");
+
+        assertThatThrownBy(() -> bookingService.createBookingWithIdempotency(windowId, request, "bad key with spaces"))
+                .isInstanceOf(InvalidRequestException.class);
+
+        assertThatThrownBy(() -> bookingService.createBookingWithIdempotency(windowId, request, "a".repeat(129)))
+                .isInstanceOf(InvalidRequestException.class);
+
+        verify(parkingWindowRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
     void createBooking_rejectsWhenRequestExceedsRemainingSpaces() {
         UUID windowId = UUID.randomUUID();
-        ParkingWindow window = ParkingWindow.builder()
-                .groundName("Nilakkal Ground A")
-                .windowDate(LocalDate.of(2026, 12, 24))
-                .startTime(LocalTime.of(8, 0))
-                .capacity(10)
-                .bookedSpaces(0)
-                .createdAt(FIXED_NOW)
-                .updatedAt(FIXED_NOW)
-                .build();
+        ParkingWindow window = createWindow(windowId, 10);
         window.reserveSpaces(7, FIXED_NOW);
         when(parkingWindowRepository.findByIdForUpdate(windowId)).thenReturn(Optional.of(window));
 
@@ -182,5 +355,18 @@ class BookingServiceTest {
         assertThatThrownBy(() -> bookingService.getBooking(missingId))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining(missingId.toString());
+    }
+
+    private ParkingWindow createWindow(UUID windowId, int capacity) {
+        return ParkingWindow.builder()
+                .id(windowId)
+                .groundName("Nilakkal Ground A")
+                .windowDate(LocalDate.of(2026, 12, 24))
+                .startTime(LocalTime.of(8, 0))
+                .capacity(capacity)
+                .bookedSpaces(0)
+                .createdAt(FIXED_NOW)
+                .updatedAt(FIXED_NOW)
+                .build();
     }
 }
