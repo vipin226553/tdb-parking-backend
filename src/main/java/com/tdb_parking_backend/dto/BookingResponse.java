@@ -3,6 +3,7 @@ package com.tdb_parking_backend.dto;
 import com.fasterxml.jackson.annotation.JsonFormat;
 
 import com.tdb_parking_backend.model.Booking;
+import com.tdb_parking_backend.model.BookingStatus;
 import com.tdb_parking_backend.model.BookingVehicle;
 import com.tdb_parking_backend.model.SalesChannel;
 import lombok.AllArgsConstructor;
@@ -43,6 +44,10 @@ public class BookingResponse {
 
     private SalesChannel salesChannel;
 
+    private BookingStatus status;
+
+    private Instant cancelledAt;
+
     private int remainingSpacesInWindow;
 
     private Instant createdAt;
@@ -59,6 +64,8 @@ public class BookingResponse {
                 .phoneNumber(booking.getPhoneNumber())
                 .spacesBooked(booking.getSpacesBooked())
                 .salesChannel(booking.getSalesChannel())
+                .status(booking.getStatus())
+                .cancelledAt(booking.getCancelledAt())
                 .remainingSpacesInWindow(booking.getParkingWindow().getRemainingSpaces())
                 .vehicleRegistrationNumbers(
                         booking.getVehicles()

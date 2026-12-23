@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tdb_parking_backend.dto.BookingCreationResult;
 import com.tdb_parking_backend.dto.BookingResponse;
+import com.tdb_parking_backend.exception.BookingCancellationNotAllowedException;
 import com.tdb_parking_backend.exception.ErrorCode;
 import com.tdb_parking_backend.exception.IdempotencyConflictException;
 import com.tdb_parking_backend.exception.InsufficientCapacityException;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -100,6 +102,50 @@ public class BookingTransactionService {
         }
 
         return new BookingCreationResult(response, statusCode, false);
+    }
+
+    @Transactional
+    public BookingResponse cancelBookingTransactional(UUID bookingId) {
+        UUID windowId = bookingRepository.findWindowIdById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        ErrorCode.BOOKING_NOT_FOUND,
+                        "Booking not found with id: " + bookingId
+                ));
+
+        // Acquire the parking window row lock first (same order as booking creation)
+        // to avoid deadlocks and serialize concurrent booking/cancellation updates.
+        ParkingWindow window = parkingWindowRepository.findByIdForUpdate(windowId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        ErrorCode.WINDOW_NOT_FOUND,
+                        "Parking window not found with id: " + windowId
+                ));
+
+        Booking booking = bookingRepository.findByIdWithDetails(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        ErrorCode.BOOKING_NOT_FOUND,
+                        "Booking not found with id: " + bookingId
+                ));
+
+        // Idempotent cancellation: repeating cancel on an already-cancelled booking
+        // returns 200 OK with the existing cancelled state without releasing spaces again.
+        if (booking.isCancelled()) {
+            return BookingResponse.from(booking);
+        }
+
+        Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
+        if (window.hasStarted(now, clock.getZone())) {
+            throw new BookingCancellationNotAllowedException(
+                    bookingId,
+                    window.getWindowDate(),
+                    window.getStartTime(),
+                    clock.getZone()
+            );
+        }
+
+        window.releaseSpaces(booking.getSpacesBooked(), now);
+        booking.cancel(now);
+
+        return BookingResponse.from(booking);
     }
 
     public BookingCreationResult resolveReplay(

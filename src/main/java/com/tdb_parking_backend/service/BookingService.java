@@ -114,6 +114,18 @@ public class BookingService {
         return BookingResponse.from(booking);
     }
 
+    /**
+     * Cancels a booking and returns its spaces to the parking window.
+     * <p>
+     * Cancellation is rejected once the parking window has started. Repeating
+     * cancellation for an already-cancelled booking is idempotent: it returns
+     * the existing cancelled booking state without releasing spaces a second time
+     * or modifying {@code cancelledAt}.
+     */
+    public BookingResponse cancelBooking(UUID bookingId) {
+        return bookingTransactionService.cancelBookingTransactional(bookingId);
+    }
+
     private String normalizeAndValidateIdempotencyKey(String rawKey) {
         if (rawKey == null) {
             return null;
