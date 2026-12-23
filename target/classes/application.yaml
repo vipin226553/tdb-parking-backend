@@ -1,0 +1,49 @@
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health
+  health:
+    probes:
+      enabled: true
+    enabled: true
+    redis:
+      enabled: false
+
+server:
+  servlet:
+    context-path: /tdb-parking-backend
+  port: 8085
+
+
+spring:
+  data:
+    
+  datasource:
+    driverClassName: org.postgresql.Driver
+    url: jdbc:postgresql://localhost:5432/tdb-parking-backend
+    username: postgres
+    password: chippu
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+
+      idle-timeout: 30000
+  liquibase:
+    enabled: 'true'
+    drop-first: 'false'
+    change-log: classpath:/db/changelog/changelog-master.xml
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      org:
+        hibernate:
+          envers:
+            do_not_audit_optimistic_locking_field: false
+      hibernate:
+        ejb:
+          metamodel:
+            generation: enabled
