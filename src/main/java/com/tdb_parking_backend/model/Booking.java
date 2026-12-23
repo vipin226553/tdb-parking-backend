@@ -1,0 +1,78 @@
+package com.tdb_parking_backend.model;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
+import jakarta.persistence.Table;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.io.Serializable;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+@Entity
+@Table(name = "bookings")
+public class Booking implements Serializable {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "window_id", nullable = false, updatable = false)
+    private ParkingWindow parkingWindow;
+
+    @Column(name = "pilgrim_name", nullable = false, length = 100)
+    private String pilgrimName;
+
+    @Column(name = "phone_number", nullable = false, length = 20)
+    private String phoneNumber;
+
+    @Column(name = "spaces_booked", nullable = false)
+    private Integer spacesBooked;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Builder.Default
+    @OneToMany(mappedBy = "booking", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("registrationNumber ASC")
+    private List<BookingVehicle> vehicles = new ArrayList<>();
+
+    public void addVehicle(String registrationNumber) {
+        this.vehicles.add(
+                BookingVehicle.builder()
+                        .booking(this)
+                        .registrationNumber(registrationNumber)
+                        .build()
+        );
+    }
+
+    public List<String> getVehicleRegistrationNumbers() {
+        return Collections.unmodifiableList(
+                this.vehicles.stream()
+                        .map(BookingVehicle::getRegistrationNumber)
+                        .toList()
+        );
+    }
+}
