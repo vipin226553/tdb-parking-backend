@@ -35,8 +35,6 @@ public class ParkingWindowResponse {
 
     private int remainingSpaces;
 
-    private Long version;
-
     private Instant createdAt;
 
     private Instant updatedAt;
@@ -52,7 +50,6 @@ public class ParkingWindowResponse {
                 .remainingSpaces(
                         window.getCapacity() - window.getBookedSpaces()
                 )
-                .version(window.getVersion())
                 .createdAt(window.getCreatedAt())
                 .updatedAt(window.getUpdatedAt())
                 .build();
