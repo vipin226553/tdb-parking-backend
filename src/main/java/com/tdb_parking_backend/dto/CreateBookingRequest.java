@@ -1,5 +1,6 @@
 package com.tdb_parking_backend.dto;
 
+import com.tdb_parking_backend.model.SalesChannel;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -45,4 +46,15 @@ public class CreateBookingRequest {
                 )
                         String
                 > vehicleRegistrationNumbers;
+
+        private SalesChannel salesChannel;
+
+        public CreateBookingRequest(
+                String pilgrimName,
+                String phoneNumber,
+                Integer spacesBooked,
+                List<String> vehicleRegistrationNumbers
+        ) {
+                this(pilgrimName, phoneNumber, spacesBooked, vehicleRegistrationNumbers, null);
+        }
 }

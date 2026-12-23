@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 
 import com.tdb_parking_backend.model.Booking;
 import com.tdb_parking_backend.model.BookingVehicle;
+import com.tdb_parking_backend.model.SalesChannel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -40,6 +41,8 @@ public class BookingResponse {
 
     private int spacesBooked;
 
+    private SalesChannel salesChannel;
+
     private int remainingSpacesInWindow;
 
     private Instant createdAt;
@@ -55,6 +58,7 @@ public class BookingResponse {
                 .pilgrimName(booking.getPilgrimName())
                 .phoneNumber(booking.getPhoneNumber())
                 .spacesBooked(booking.getSpacesBooked())
+                .salesChannel(booking.getSalesChannel())
                 .remainingSpacesInWindow(booking.getParkingWindow().getRemainingSpaces())
                 .vehicleRegistrationNumbers(
                         booking.getVehicles()

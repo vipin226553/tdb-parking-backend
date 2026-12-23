@@ -2,6 +2,7 @@ package com.tdb_parking_backend.service;
 
 import com.tdb_parking_backend.model.Booking;
 import com.tdb_parking_backend.model.ParkingWindow;
+import com.tdb_parking_backend.model.SalesChannel;
 import com.tdb_parking_backend.dto.BookingResponse;
 import com.tdb_parking_backend.dto.CreateBookingRequest;
 import com.tdb_parking_backend.exception.ErrorCode;
@@ -58,11 +59,16 @@ public class BookingService {
         Instant now = Instant.now(clock);
         window.reserveSpaces(spacesToBook, now);
 
+        SalesChannel salesChannel = request.getSalesChannel() != null
+                ? request.getSalesChannel()
+                : SalesChannel.ONLINE;
+
         Booking booking = Booking.builder()
                 .parkingWindow(window)
                 .pilgrimName(request.getPilgrimName().trim())
                 .phoneNumber(request.getPhoneNumber().trim())
                 .spacesBooked(spacesToBook)
+                .salesChannel(salesChannel)
                 .createdAt(now)
                 .build();
         for (String registrationNumber : normalizedVehicles) {
